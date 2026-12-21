@@ -57,7 +57,7 @@ class SpicaAddressBook implements IAddressBook {
 		$this->userId = $userId;
 	}
 
-	public function getKey() {
+	public function getKey(): string {
 		return 'spicaAddressBook'; // I don't think we can provide this
 	}
 

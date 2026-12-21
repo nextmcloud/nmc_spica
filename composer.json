@@ -1,42 +1,41 @@
 {
-  "name": "nextmcloud/nmc_spica",
-  "description": "MagentaCLOUD spica integration app",
-  "type": "project",
-  "license": "AGPL3",
-  "authors": [
-    {
-        "name": "Julius Härtl",
-        "email": "julius@nextcloud.com"
+    "name": "nextmcloud/nmc_spica",
+    "description": "MagentaCLOUD spica integration app",
+    "type": "project",
+    "license": "AGPL-3.0-or-later",
+    "authors": [
+        {
+            "name": "Julius Härtl",
+            "email": "julius@nextcloud.com"
+        }
+    ],
+    "require": {
+        "php": "^8.3"
+    },
+    "require-dev": {
+        "roave/security-advisories": "dev-master",
+        "nextcloud/coding-standard": "^1.5",
+        "psalm/phar": "^6.0",
+        "phpunit/phpunit": "^9.6",
+        "ext-mbstring": "*",
+        "psr/log": "^3.0",
+        "psr/event-dispatcher": "^1.0",
+        "psr/http-client": "^1.0"
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "classmap-authoritative": true,
+        "platform": {
+            "php": "8.3.38"
+        }
+    },
+    "scripts": {
+        "lint": "find . -type f -name '*.php' -not -path './vendor/*' -not -path './vendor-bin/*' -not -path './node_modules/*' -print0 | xargs -0 -n1 php -l",
+        "cs:check": "php-cs-fixer fix --dry-run --diff",
+        "cs:fix": "php-cs-fixer fix",
+        "psalm": "psalm.phar",
+        "test:unit": "phpunit --configuration phpunit.xml.dist",
+        "lint:xml": "php -r 'exit(simplexml_load_file(\"appinfo/info.xml\") === false ? 1 : 0);'",
+        "test": "@test:unit"
     }
-  ],
-  "require": {
-    "php": "^8.0"
-  },
-  "require-dev": {
-    "roave/security-advisories": "dev-master",
-    "nextcloud/coding-standard": "^1.0.0",
-    "psalm/phar": "^5.4",
-    "phpunit/phpunit": "^9.5",
-    "ext-mbstring": "*",
-    "nextcloud/ocp": "dev-master"
-  },
-  "config": {
-    "optimize-autoloader": true,
-    "classmap-authoritative": true,
-    "platform": {
-        "php": "8.0"
-    }
-  },
-  "scripts": {
-    "lint": "find . -name \\*.php -not -path './vendor/*' -print0 | xargs -0 -n1 php -l",
-    "cs:check": "php-cs-fixer fix --dry-run --diff",
-    "cs:fix": "php-cs-fixer fix",
-    "psalm": "psalm.phar",
-    "test:unit": "phpunit -c tests/phpunit.xml"
-  },
-  "autoload-dev": {
-    "psr-4": {
-        "OCP\\": "vendor/nextcloud/ocp/OCP"
-    }
-  }
 }

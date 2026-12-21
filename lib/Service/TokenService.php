@@ -1,4 +1,5 @@
 <?php
+
 /*
  * @copyright Copyright (c) 2021 Julius Härtl <jus@bitgrid.net>
  *
@@ -38,6 +39,7 @@ use OCP\IRequest;
 use OCP\ISession;
 use OCP\IURLGenerator;
 use OCP\IUserSession;
+use OCP\Security\ICrypto;
 use Psr\Log\LoggerInterface;
 
 class TokenService {
@@ -63,7 +65,10 @@ class TokenService {
 	/** @var IConfig */
 	private $config;
 
-	public function __construct(ISession $session, IClientService $client, IURLGenerator $urlGenerator, IUserSession $userSession, IRequest $request, LoggerInterface $logger, ICacheFactory $cacheFactory, IConfig $config) {
+	private ICrypto $crypto;
+	private ProviderMapper $providerMapper;
+
+	public function __construct(ISession $session, IClientService $client, IURLGenerator $urlGenerator, IUserSession $userSession, IRequest $request, LoggerInterface $logger, ICacheFactory $cacheFactory, IConfig $config, ICrypto $crypto, ProviderMapper $providerMapper) {
 		$this->session = $session;
 		$this->client = $client->newClient();
 		$this->urlGenerator = $urlGenerator;
@@ -72,6 +77,8 @@ class TokenService {
 		$this->logger = $logger;
 		$this->cache = $cacheFactory->createDistributed('nmc_spica');
 		$this->config = $config;
+		$this->crypto = $crypto;
+		$this->providerMapper = $providerMapper;
 	}
 
 	public function storeToken(array $tokenData): Token {
@@ -101,31 +108,54 @@ class TokenService {
 		return $token;
 	}
 
-	public function refresh(Token $token) {
-		/** @var ProviderMapper $providerMapper */
-		$providerMapper = \OC::$server->get(ProviderMapper::class);
-		$oidcProvider = $providerMapper->getProvider($token->getProviderId());
-		$discovery = $this->obtainDiscovery($oidcProvider);
+	public function refresh(Token $token): Token {
+		$providerId = $token->getProviderId();
+		$refreshToken = $token->getRefreshToken();
+
+		if ($providerId === null || $refreshToken === null || $refreshToken === '') {
+			return $token;
+		}
 
 		try {
+			$oidcProvider = $this->providerMapper->getProvider($providerId);
+			$discovery = $this->obtainDiscovery($oidcProvider);
+
+			$clientSecret = $oidcProvider->getClientSecret();
+			if ($clientSecret !== '') {
+				$clientSecret = $this->crypto->decrypt($clientSecret);
+			}
+
 			$result = $this->client->post(
 				$discovery['token_endpoint'],
 				[
 					'body' => [
 						'client_id' => $oidcProvider->getClientId(),
-						'client_secret' => $oidcProvider->getClientSecret(),
+						'client_secret' => $clientSecret,
 						'grant_type' => 'refresh_token',
-						'refresh_token' => $token->getRefreshToken() ?? '',
+						'refresh_token' => $refreshToken,
 						'scope' => 'spica',
 					],
 				]
 			);
-			return $this->storeToken(
-				array_merge(
-					json_decode($result->getBody(), true, 512, JSON_THROW_ON_ERROR),
-					['provider_id' => $token->getProviderId()],
-				)
+
+			$tokenData = json_decode(
+				(string)$result->getBody(),
+				true,
+				512,
+				JSON_THROW_ON_ERROR,
 			);
+
+			if (!is_array($tokenData)
+				|| !isset($tokenData['access_token'], $tokenData['expires_in'])
+				|| !is_string($tokenData['access_token'])
+				|| $tokenData['access_token'] === '') {
+				throw new \UnexpectedValueException('Invalid SPICA token response');
+			}
+
+			$tokenData['refresh_token'] ??= $refreshToken;
+			$tokenData['provider_id'] = $providerId;
+
+			return $this->storeToken($tokenData);
 		} catch (\Exception $e) {
 			$this->logger->error('Failed to refresh spica scope token', ['exception' => $e]);
 			// Failed to refresh, return old token which will be retried or otherwise timeout if expired
@@ -156,8 +186,8 @@ class TokenService {
 
 		// Logout the user and redirect to the oidc login flow to gather a fresh token
 		$this->userSession->logout();
-		$redirectUrl = $this->urlGenerator->getAbsoluteURL('/index.php/apps/user_oidc/login/'  . $token->getProviderId()) .
-			'?redirectUrl=' . urlencode($this->request->getRequestUri());
+		$redirectUrl = $this->urlGenerator->getAbsoluteURL('/index.php/apps/user_oidc/login/' . $token->getProviderId())
+			. '?redirectUrl=' . urlencode($this->request->getRequestUri());
 		header('Location: ' . $redirectUrl);
 		exit();
 	}

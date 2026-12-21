@@ -8,3 +8,5 @@ node_modules/
 /lib/Vendor
 tests/.phpunit.result.cache
 /vendor-bin/mozart/vendor
+
+/.php-cs-fixer.cache
