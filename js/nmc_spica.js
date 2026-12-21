@@ -20,44 +20,92 @@
  *
  */
 
-(function() {
-	var renderHeader = function () {
-		var count = OCP.InitialState.loadState('nmc_spica', 'unread-counter');
-		var icon = document.createElement('div');
-		icon.classList = 'icon-mail';
-		var badge = document.createElement('span');
-		var hasUnread = (count > 0);
-		badge.classList = 'unread-badge' + (hasUnread ? ' has-unread' : '');
-		badge.textContent = count;
+(function () {
+    'use strict';
 
-		var label = document.createElement('div');
-		label.textContent = t('core', 'Email');
+    function renderHeader() {
+        const headerEnd = document.querySelector('.header-end');
 
-		icon.setAttribute('aria-hidden', 'true');
-		badge.setAttribute('aria-hidden', 'true');
-		label.setAttribute('aria-hidden', 'true');
+        if (!headerEnd || document.getElementById('nmc_spica')) {
+            return;
+        }
 
-		var parentMailWrapper = document.createElement('div');
-		parentMailWrapper.id = "nmc_spica";
-		var mailWrapper = document.createElement('a');
-		mailWrapper.href = OCP.InitialState.loadState('nmc_spica', 'mail-url');
-		mailWrapper.target = "_blank";
-		mailWrapper.classList = 'nmc_spica_wrapper';
+        const mailUrl = OCP.InitialState.loadState('nmc_spica', 'mail-url', '');
 
-		var ariaLabel = t('core', 'Email');
-		if (hasUnread) {
-			ariaLabel += ', ' + count + ' unread';
-		}
-		ariaLabel += ', opens in new tab';
-		mailWrapper.setAttribute('aria-label', ariaLabel);
+        if (typeof mailUrl !== 'string' || mailUrl.trim() === '') {
+            return;
+        }
 
-		mailWrapper.appendChild(icon);
-		mailWrapper.appendChild(badge);
-		mailWrapper.appendChild(label);
+        let url;
 
-		parentMailWrapper.appendChild(mailWrapper);
-		return parentMailWrapper;
-	}
+        try {
+            url = new URL(mailUrl, document.baseURI);
+        } catch {
+            return;
+        }
 
-	document.querySelector('.header-end')?.insertBefore(renderHeader(), document.getElementById('user-menu'));
-})()
+        if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+            return;
+        }
+
+        const rawCount = Number(
+            OCP.InitialState.loadState('nmc_spica', 'unread-counter', 0),
+        );
+
+        const count = Number.isFinite(rawCount)
+            ? Math.max(0, Math.trunc(rawCount))
+            : 0;
+
+        const hasUnread = count > 0;
+
+        const icon = document.createElement('div');
+        icon.className = 'icon-mail';
+        icon.setAttribute('aria-hidden', 'true');
+
+        const badge = document.createElement('span');
+        badge.className = 'unread-badge' + (hasUnread ? ' has-unread' : '');
+        badge.textContent = String(count);
+        badge.setAttribute('aria-hidden', 'true');
+
+        const label = document.createElement('div');
+        label.textContent = t('core', 'Email');
+        label.setAttribute('aria-hidden', 'true');
+
+        const parentMailWrapper = document.createElement('div');
+        parentMailWrapper.id = 'nmc_spica';
+
+        const mailWrapper = document.createElement('a');
+        mailWrapper.href = url.href;
+        mailWrapper.target = '_blank';
+        mailWrapper.rel = 'noopener';
+        mailWrapper.className = 'nmc_spica_wrapper';
+
+        let ariaLabel = t('core', 'Email');
+
+        if (hasUnread) {
+            ariaLabel += ', ' + count + ' unread';
+        }
+
+        ariaLabel += ', opens in new tab';
+        mailWrapper.setAttribute('aria-label', ariaLabel);
+
+        mailWrapper.appendChild(icon);
+        mailWrapper.appendChild(badge);
+        mailWrapper.appendChild(label);
+
+        parentMailWrapper.appendChild(mailWrapper);
+
+        const userMenu = document.getElementById('user-menu');
+
+        headerEnd.insertBefore(
+            parentMailWrapper,
+            userMenu?.parentElement === headerEnd ? userMenu : null,
+        );
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', renderHeader, { once: true });
+    } else {
+        renderHeader();
+    }
+})();

@@ -9,66 +9,54 @@ declare(strict_types=1);
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+
 namespace OCA\NmcSpica\Listener;
 
 use OCA\NmcSpica\AppInfo\Application;
 use OCA\NmcSpica\Service\SpicaMailService;
 use OCP\AppFramework\Http\Events\BeforeTemplateRenderedEvent;
 use OCP\AppFramework\Http\TemplateResponse;
+use OCP\AppFramework\Services\IInitialState;
 use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventListener;
 use OCP\IConfig;
-use OCP\IInitialStateService;
+use OCP\Util;
 
-/** @template-implements IEventListener<Event|BeforeTemplateRenderedEvent> */
+/** @implements IEventListener<BeforeTemplateRenderedEvent> */
 class BeforeTemplateRenderedListener implements IEventListener {
-
-	/** @var IConfig */
-	private $config;
-
-	/** @var IInitialStateService */
-	private $initialState;
-
-	/** @var SpicaMailService */
-	private $spicaMailService;
-
-	/**
-	 * BeforeTemplateRenderedListener constructor.
-	 *
-	 * @param IInitialStateService $initialState
-	 */
 	public function __construct(
-		IConfig $config,
-		IInitialStateService $initialState,
-		SpicaMailService $spicaMailService
+		private IConfig $config,
+		private IInitialState $initialState,
+		private SpicaMailService $spicaMailService,
 	) {
-		$this->config = $config;
-		$this->initialState = $initialState;
-		$this->spicaMailService = $spicaMailService;
 	}
 
+	#[\Override]
 	public function handle(Event $event): void {
-
-		if (!($event instanceof BeforeTemplateRenderedEvent)) {
+		if (!$event instanceof BeforeTemplateRenderedEvent) {
 			return;
 		}
 
-		if (!$event->isLoggedIn() || $event->getResponse()->getRenderAs() !== TemplateResponse::RENDER_AS_USER) {
+		if (!$event->isLoggedIn()
+			|| $event->getResponse()->getRenderAs() !== TemplateResponse::RENDER_AS_USER) {
 			return;
 		}
 
-		$this->initialState->provideLazyInitialState(Application::APP_ID, 'unread-counter', function () {
-			$unreadCounter = $this->spicaMailService->getUnreadCounter();
-			return $unreadCounter;
-		});
+		$this->initialState->provideLazyInitialState(
+			'unread-counter',
+			fn (): int => $this->spicaMailService->getUnreadCounter(),
+		);
 
-		$this->initialState->provideLazyInitialState(Application::APP_ID, 'mail-url', function () {
-			$mailUrl = $this->config->getAppValue(Application::APP_ID, Application::APP_CONFIG_WEBMAIL_URL, '');
-			return $mailUrl;
-		});
+		$this->initialState->provideLazyInitialState(
+			'mail-url',
+			fn (): string => $this->config->getAppValue(
+				Application::APP_ID,
+				Application::APP_CONFIG_WEBMAIL_URL,
+				'',
+			),
+		);
 
-		// show email button only to logged in users
-		\OCP\Util::addScript("nmc_spica", "nmc_spica");
-		\OCP\Util::addStyle('nmc_spica', 'nmc_spica');
+		Util::addScript(Application::APP_ID, 'nmc_spica');
+		Util::addStyle(Application::APP_ID, 'nmc_spica');
 	}
 }
