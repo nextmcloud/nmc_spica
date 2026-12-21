@@ -155,4 +155,65 @@ class TokenCryptoTest extends TestCase {
 			]),
 		);
 	}
+
+	/**
+	 * @dataProvider invalidLoginResponseProvider
+	 */
+	public function testInvalidLoginResponseDoesNotInterruptLogin(
+		?string $body,
+		bool $reachesStorage,
+	): void {
+		$this->crypto->method('decrypt')
+			->willReturn('decrypted-secret');
+
+		$response = $this->createMock(IResponse::class);
+		$response->method('getBody')->willReturn($body);
+
+		$this->client->expects(self::once())
+			->method('post')
+			->willReturn($response);
+
+		$this->tokenService
+			->expects($reachesStorage ? self::once() : self::never())
+			->method('storeToken')
+			->willReturnCallback(
+				static fn (array $tokenData): Token => new Token($tokenData),
+			);
+
+		$this->mailService->expects(self::never())
+			->method('resetCache');
+
+		$this->mailService->expects(self::never())
+			->method('fetchUnreadCounter');
+
+		$this->logger->expects(self::once())
+			->method('error')
+			->with(self::stringContains('oidc token'));
+
+		$this->listener->handle(
+			$this->createEvent([
+				'refresh_token' => 'login-refresh-token',
+			]),
+		);
+	}
+
+	public static function invalidLoginResponseProvider(): array {
+		return [
+			'missing response body' => [null, false],
+			'invalid JSON' => ['not-json', false],
+			'JSON null' => ['null', false],
+			'missing expiration' => [
+				'{"access_token":"test-token"}',
+				true,
+			],
+			'invalid access token' => [
+				'{"access_token":[],"expires_in":3600}',
+				true,
+			],
+			'invalid refresh token' => [
+				'{"access_token":"test-token","expires_in":3600,"refresh_token":42}',
+				true,
+			],
+		];
+	}
 }

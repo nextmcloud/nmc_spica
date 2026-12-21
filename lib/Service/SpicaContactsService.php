@@ -22,11 +22,12 @@ declare(strict_types=1);
  * License along with this library.  If not, see <http://www.gnu.org/licenses/>.
  *
  */
+
 namespace OCA\NmcSpica\Service;
 
 use OCA\NmcSpica\ServiceException;
 use OCP\Http\Client\IClientService;
-use OCP\IConfig;
+use OCP\IAppConfig;
 use Psr\Log\LoggerInterface;
 
 class SpicaContactsService extends SpicaBaseService {
@@ -40,7 +41,8 @@ class SpicaContactsService extends SpicaBaseService {
 	/** @var string|null */
 	private $userId;
 
-	public function __construct(IConfig $config, TokenService $tokenService, IClientService $clientService, LoggerInterface $logger, ?string $userId) {
+	/** @psalm-api */
+	public function __construct(IAppConfig $config, TokenService $tokenService, IClientService $clientService, LoggerInterface $logger, ?string $userId) {
 		parent::__construct($config, $logger, $tokenService, $userId);
 		$this->clientService = $clientService;
 		$this->logger = $logger;
@@ -50,12 +52,12 @@ class SpicaContactsService extends SpicaBaseService {
 	/**
 	 * @throws ServiceException
 	 */
-	public function search(string $searchTerm, array $options) {
+	public function search(string $searchTerm, array $options): array {
 		if (!$this->checkSetup()) {
 			return [];
 		}
 		$searchTerm = '*' . str_replace(' ', '*,*', $searchTerm) . '*';
-		$searchUrl = $this->getSpicaBaseUrl('/rest/contacts/v1') . '/query?filter=or(is(first,any(' .$searchTerm .')),is(last,any('.$searchTerm.')),is(emails.*.email,any('.$searchTerm.')))&fields=take(first,last,emails)';
+		$searchUrl = $this->getSpicaBaseUrl('/rest/contacts/v1') . '/query?filter=or(is(first,any(' . $searchTerm . ')),is(last,any(' . $searchTerm . ')),is(emails.*.email,any(' . $searchTerm . ')))&fields=take(first,last,emails)';
 		if (isset($options['limit'])) {
 			$searchUrl .= '&count=' . $options['limit'];
 		}
@@ -63,9 +65,20 @@ class SpicaContactsService extends SpicaBaseService {
 			$client = $this->clientService->newClient();
 			$response = $client->get($searchUrl, $this->getSpicaOptions());
 			$responseBody = $response->getBody();
-			return json_decode($responseBody, true, 512, JSON_THROW_ON_ERROR);
+
+			if (!is_string($responseBody)) {
+				throw new \UnexpectedValueException('Invalid SPICA contacts response body');
+			}
+
+			$result = json_decode($responseBody, true, 512, JSON_THROW_ON_ERROR);
+
+			if (!is_array($result)) {
+				throw new \UnexpectedValueException('Invalid SPICA contacts response');
+			}
+
+			return $result;
 		} catch (\Exception $e) {
-			$this->logger->error('Failed to fetch contacts for user ' . $this->userId, ['exception' => $e]);
+			$this->logger->error('Failed to fetch contacts for user ' . ($this->userId ?? ''), ['exceptionType' => get_class($e)]);
 			throw new ServiceException('Could not fetch results');
 		}
 	}

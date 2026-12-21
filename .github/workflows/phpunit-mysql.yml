@@ -1,0 +1,103 @@
+name: PHPUnit
+
+on:
+  pull_request:
+
+  push:
+    branches:
+      - main
+      - master
+      - 'stable*'
+    tags:
+      - 'nmc*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phpunit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  phpunit-mysql:
+    name: PHPUnit (${{ matrix.php-versions }}, ${{ matrix.server-versions }})
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    strategy:
+      fail-fast: false
+      matrix:
+        php-versions: ['8.3', '8.4', '8.5']
+        server-versions: ['stable35']
+
+    steps:
+      - name: Checkout Nextcloud server
+        uses: actions/checkout@v6
+        with:
+          repository: nextcloud/server
+          ref: ${{ matrix.server-versions }}
+          persist-credentials: false
+
+      - name: Checkout nmc_spica
+        uses: actions/checkout@v6
+        with:
+          path: customapps/nmc_spica
+          persist-credentials: false
+
+      - name: Checkout user_oidc
+        uses: actions/checkout@v6
+        with:
+          repository: nextmcloud/user_oidc
+          token: ${{ secrets.USER_OIDC_READ_TOKEN || github.token }}
+          ref: 6883497f0695e026f6a6db503428bcb663062c66
+          path: customapps/user_oidc
+          persist-credentials: false
+
+      - name: Set up PHP ${{ matrix.php-versions }}
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php-versions }}
+          extensions: dom, filter, json, libxml, mbstring, phar, simplexml, tokenizer, xml, xmlwriter
+          tools: composer:v2
+          coverage: none
+          ini-file: development
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Validate Composer configuration
+        working-directory: customapps/nmc_spica
+        run: composer validate --strict
+
+      - name: Install dependencies
+        working-directory: customapps/nmc_spica
+        run: |
+          composer install --prefer-dist --no-interaction --no-progress
+          composer check-platform-reqs
+
+      - name: Run PHPUnit tests
+        working-directory: customapps/nmc_spica
+        env:
+          NEXTCLOUD_SERVER_ROOT: ${{ github.workspace }}
+        run: composer run test:unit
+
+  summary:
+    name: phpunit-mysql-summary
+
+    permissions:
+      contents: none
+
+    runs-on: ubuntu-latest
+    needs: phpunit-mysql
+
+    if: always()
+
+    steps:
+      - name: Summary status
+        env:
+          RESULT: ${{ needs.phpunit-mysql.result }}
+        run: |
+          if [ "$RESULT" != "success" ]; then
+            echo "::error::PHPUnit checks did not complete successfully: $RESULT"
+            exit 1
+          fi

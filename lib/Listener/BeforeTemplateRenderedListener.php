@@ -19,13 +19,14 @@ use OCP\AppFramework\Http\TemplateResponse;
 use OCP\AppFramework\Services\IInitialState;
 use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventListener;
-use OCP\IConfig;
+use OCP\IAppConfig;
 use OCP\Util;
 
 /** @implements IEventListener<BeforeTemplateRenderedEvent> */
 class BeforeTemplateRenderedListener implements IEventListener {
+	/** @psalm-api */
 	public function __construct(
-		private IConfig $config,
+		private IAppConfig $config,
 		private IInitialState $initialState,
 		private SpicaMailService $spicaMailService,
 	) {
@@ -49,7 +50,7 @@ class BeforeTemplateRenderedListener implements IEventListener {
 
 		$this->initialState->provideLazyInitialState(
 			'mail-url',
-			fn (): string => $this->config->getAppValue(
+			fn (): string => $this->config->getValueString(
 				Application::APP_ID,
 				Application::APP_CONFIG_WEBMAIL_URL,
 				'',

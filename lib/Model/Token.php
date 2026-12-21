@@ -1,4 +1,5 @@
 <?php
+
 /*
  * @copyright Copyright (c) 2021 Julius Härtl <jus@bitgrid.net>
  *
@@ -26,7 +27,6 @@ declare(strict_types=1);
 namespace OCA\NmcSpica\Model;
 
 use JsonSerializable;
-use ReturnTypeWillChange;
 
 class Token implements JsonSerializable {
 
@@ -49,24 +49,57 @@ class Token implements JsonSerializable {
 	private ?int $providerId;
 
 	public function __construct(array $tokenData) {
-		$this->idToken = $tokenData['id_token'] ?? null;
-		$this->accessToken = $tokenData['access_token'];
-		$this->expiresIn = (int) $tokenData['expires_in'];
-		$this->refreshToken = $tokenData['refresh_token'] ?? null;
-		$this->createdAt = $tokenData['created_at'] ?? time();
-		$this->providerId = $tokenData['provider_id'] ?? null;
+		$accessToken = $tokenData['access_token'] ?? null;
+		$expiration = $tokenData['expires_in'] ?? null;
+		$idToken = $tokenData['id_token'] ?? null;
+		$refreshToken = $tokenData['refresh_token'] ?? null;
+		$createdAt = $tokenData['created_at'] ?? time();
+		$providerId = $tokenData['provider_id'] ?? null;
+
+		if (!is_string($accessToken) || trim($accessToken) === '') {
+			throw new \UnexpectedValueException('Invalid SPICA access token');
+		}
+
+		if (!is_int($expiration) && !is_string($expiration)) {
+			throw new \UnexpectedValueException('Invalid SPICA token expiration');
+		}
+
+		$expiresIn = filter_var(
+			$expiration,
+			FILTER_VALIDATE_INT,
+			['options' => ['min_range' => 0]]
+		);
+
+		if ($expiresIn === false) {
+			throw new \UnexpectedValueException('Invalid SPICA token expiration');
+		}
+
+		if ($idToken !== null && !is_string($idToken)) {
+			throw new \UnexpectedValueException('Invalid SPICA ID token');
+		}
+
+		if ($refreshToken !== null && !is_string($refreshToken)) {
+			throw new \UnexpectedValueException('Invalid SPICA refresh token');
+		}
+
+		if (!is_int($createdAt) || $createdAt < 0) {
+			throw new \UnexpectedValueException('Invalid SPICA token creation time');
+		}
+
+		if ($providerId !== null && (!is_int($providerId) || $providerId < 1)) {
+			throw new \UnexpectedValueException('Invalid SPICA provider ID');
+		}
+
+		$this->accessToken = $accessToken;
+		$this->expiresIn = $expiresIn;
+		$this->idToken = $idToken;
+		$this->refreshToken = $refreshToken;
+		$this->createdAt = $createdAt;
+		$this->providerId = $providerId;
 	}
 
 	public function getAccessToken(): string {
 		return $this->accessToken;
-	}
-
-	public function getIdToken(): ?string {
-		return $this->idToken;
-	}
-
-	public function getExpiresIn(): int {
-		return $this->expiresIn;
 	}
 
 	public function getRefreshToken(): ?string {
@@ -82,14 +115,10 @@ class Token implements JsonSerializable {
 	}
 
 	public function isExpiring(): bool {
-		return time() > ($this->createdAt + (int) ($this->expiresIn / 2));
+		return time() > ($this->createdAt + (int)($this->expiresIn / 2));
 	}
 
-	public function getCreatedAt(): int {
-		return $this->createdAt;
-	}
-
-	#[ReturnTypeWillChange]
+	#[\Override]
 	public function jsonSerialize(): array {
 		return [
 			'id_token' => $this->idToken,

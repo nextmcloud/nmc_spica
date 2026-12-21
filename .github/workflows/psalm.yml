@@ -1,42 +1,70 @@
-# This workflow is provided via the organization template repository
-#
-# https://github.com/nextcloud/.github
-# https://docs.github.com/en/actions/learn-github-actions/sharing-workflows-with-your-organization
-
 name: Static analysis
 
 on:
   pull_request:
+
   push:
     branches:
-      - master
       - main
-      - stable*
+      - master
+      - 'stable*'
+    tags:
+      - 'nmc*'
+
+permissions:
+  contents: read
 
 concurrency:
-  group: psalm-${{ github.head_ref || github.run_id }}
+  group: psalm-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   static-analysis:
+    name: Psalm (PHP 8.3, stable35)
+
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
-    name: Nextcloud
     steps:
-      - name: Checkout
-        uses: actions/checkout@8e5e7e5ab8b370d6c329ec480221332ada57f0ab # v3.5.2
-
-      - name: Set up php
-        uses: shivammathur/setup-php@2.25.5 # v2
+      - name: Checkout Nextcloud server
+        uses: actions/checkout@v6
         with:
-          php-version: 8.1
+          repository: nextcloud/server
+          ref: stable35
+          persist-credentials: false
+
+      - name: Checkout nmc_spica
+        uses: actions/checkout@v6
+        with:
+          path: customapps/nmc_spica
+          persist-credentials: false
+
+      - name: Checkout user_oidc
+        uses: actions/checkout@v6
+        with:
+          repository: nextmcloud/user_oidc
+          token: ${{ secrets.USER_OIDC_READ_TOKEN || github.token }}
+          ref: 6883497f0695e026f6a6db503428bcb663062c66
+          path: customapps/user_oidc
+          persist-credentials: false
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: dom, filter, json, libxml, mbstring, phar, simplexml, tokenizer, xml, xmlwriter
+          tools: composer:v2
           coverage: none
           ini-file: development
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install dependencies
-        run: composer i
+        working-directory: customapps/nmc_spica
+        run: |
+          composer install --prefer-dist --no-interaction --no-progress
+          composer check-platform-reqs
 
-      - name: Run coding standards check
+      - name: Run static analysis
+        working-directory: customapps/nmc_spica
         run: composer run psalm

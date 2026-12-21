@@ -32,9 +32,9 @@ use OCA\UserOIDC\Db\Provider;
 use OCA\UserOIDC\Db\ProviderMapper;
 use OCP\Http\Client\IClient;
 use OCP\Http\Client\IClientService;
+use OCP\IAppConfig;
 use OCP\ICache;
 use OCP\ICacheFactory;
-use OCP\IConfig;
 use OCP\IRequest;
 use OCP\ISession;
 use OCP\IURLGenerator;
@@ -44,9 +44,9 @@ use Psr\Log\LoggerInterface;
 
 class TokenService {
 
-	private const INVALIDATE_DISCOVERY_CACHE_AFTER_SECONDS = 3600;
+	private const int INVALIDATE_DISCOVERY_CACHE_AFTER_SECONDS = 3600;
 
-	private const SESSION_TOKEN_KEY = 'nmcuser-token';
+	private const string SESSION_TOKEN_KEY = 'nmcuser-token';
 
 	/** @var ISession */
 	private $session;
@@ -62,13 +62,14 @@ class TokenService {
 	private $logger;
 	/** @var ICache */
 	private $cache;
-	/** @var IConfig */
+	/** @var IAppConfig */
 	private $config;
 
 	private ICrypto $crypto;
 	private ProviderMapper $providerMapper;
 
-	public function __construct(ISession $session, IClientService $client, IURLGenerator $urlGenerator, IUserSession $userSession, IRequest $request, LoggerInterface $logger, ICacheFactory $cacheFactory, IConfig $config, ICrypto $crypto, ProviderMapper $providerMapper) {
+	/** @psalm-api */
+	public function __construct(ISession $session, IClientService $client, IURLGenerator $urlGenerator, IUserSession $userSession, IRequest $request, LoggerInterface $logger, ICacheFactory $cacheFactory, IAppConfig $config, ICrypto $crypto, ProviderMapper $providerMapper) {
 		$this->session = $session;
 		$this->client = $client->newClient();
 		$this->urlGenerator = $urlGenerator;
@@ -88,16 +89,44 @@ class TokenService {
 	}
 
 	public function getUserDebugToken(): string {
-		return $this->config->getAppValue(Application::APP_ID, 'spica-usertoken', '');
+		return $this->config->getValueString(Application::APP_ID, 'spica-usertoken', '');
 	}
 
 	public function getToken(bool $refresh = true): ?Token {
 		$sessionData = $this->session->get(self::SESSION_TOKEN_KEY);
-		if (!$sessionData) {
+
+		if ($sessionData === null || $sessionData === '' || $sessionData === false) {
 			return null;
 		}
 
-		$token = new Token(json_decode($sessionData, true, 512, JSON_THROW_ON_ERROR));
+		try {
+			if (!is_string($sessionData)) {
+				throw new \UnexpectedValueException('Invalid SPICA session data');
+			}
+
+			$tokenData = json_decode(
+				$sessionData,
+				true,
+				512,
+				JSON_THROW_ON_ERROR
+			);
+
+			if (!is_array($tokenData)) {
+				throw new \UnexpectedValueException('Invalid SPICA session token');
+			}
+
+			$token = new Token($tokenData);
+		} catch (\JsonException|\UnexpectedValueException $e) {
+			$this->session->remove(self::SESSION_TOKEN_KEY);
+
+			$this->logger->warning(
+				'Discarding invalid SPICA session token',
+				['exceptionType' => get_class($e)]
+			);
+
+			return null;
+		}
+
 		if ($token->isExpired()) {
 			return $token;
 		}
@@ -138,26 +167,33 @@ class TokenService {
 				]
 			);
 
+			$responseBody = $result->getBody();
+
+			if (!is_string($responseBody)) {
+				throw new \UnexpectedValueException('Invalid SPICA token response body');
+			}
+
 			$tokenData = json_decode(
-				(string)$result->getBody(),
+				$responseBody,
 				true,
 				512,
-				JSON_THROW_ON_ERROR,
+				JSON_THROW_ON_ERROR
 			);
 
-			if (!is_array($tokenData)
-				|| !isset($tokenData['access_token'], $tokenData['expires_in'])
-				|| !is_string($tokenData['access_token'])
-				|| $tokenData['access_token'] === '') {
+			if (!is_array($tokenData)) {
 				throw new \UnexpectedValueException('Invalid SPICA token response');
 			}
 
-			$tokenData['refresh_token'] ??= $refreshToken;
+			if (!isset($tokenData['refresh_token']) || $tokenData['refresh_token'] === '') {
+				$tokenData['refresh_token'] = $refreshToken;
+			}
+
 			$tokenData['provider_id'] = $providerId;
+			unset($tokenData['created_at']);
 
 			return $this->storeToken($tokenData);
 		} catch (\Exception $e) {
-			$this->logger->error('Failed to refresh spica scope token', ['exception' => $e]);
+			$this->logger->error('Failed to refresh spica scope token', ['exceptionType' => get_class($e)]);
 			// Failed to refresh, return old token which will be retried or otherwise timeout if expired
 			return $token;
 		}
@@ -166,27 +202,59 @@ class TokenService {
 	public function obtainDiscovery(Provider $provider): array {
 		$cacheKey = 'discovery-' . $provider->getId();
 		$cachedDiscovery = $this->cache->get($cacheKey);
-		if ($cachedDiscovery === null) {
+		$cacheMiss = $cachedDiscovery === null;
+
+		if ($cacheMiss) {
 			$url = $provider->getDiscoveryEndpoint();
-			$this->logger->debug('Obtaining discovery endpoint: ' . $url);
+
+			if ($url === null || trim($url) === '') {
+				throw new \UnexpectedValueException('Missing OIDC discovery endpoint');
+			}
+
+			$this->logger->debug('Obtaining SPICA OIDC discovery document');
 
 			$response = $this->client->get($url);
 			$cachedDiscovery = $response->getBody();
-			$this->cache->set($cacheKey, $cachedDiscovery, self::INVALIDATE_DISCOVERY_CACHE_AFTER_SECONDS);
 		}
 
-		return json_decode($cachedDiscovery, true, 512, JSON_THROW_ON_ERROR);
+		if (!is_string($cachedDiscovery)) {
+			throw new \UnexpectedValueException('Invalid OIDC discovery response body');
+		}
+
+		$discovery = json_decode(
+			$cachedDiscovery,
+			true,
+			512,
+			JSON_THROW_ON_ERROR
+		);
+
+		if (!is_array($discovery)
+			|| !is_string($discovery['token_endpoint'] ?? null)
+			|| trim($discovery['token_endpoint']) === '') {
+			throw new \UnexpectedValueException('Missing OIDC token endpoint');
+		}
+
+		if ($cacheMiss) {
+			$this->cache->set(
+				$cacheKey,
+				$cachedDiscovery,
+				self::INVALIDATE_DISCOVERY_CACHE_AFTER_SECONDS
+			);
+		}
+
+		return $discovery;
 	}
 
-	public function reauthenticate() {
+	public function reauthenticate(): void {
 		$token = $this->getToken(false);
-		if ($token === null) {
+		$providerId = $token?->getProviderId();
+		if ($providerId === null) {
 			return;
 		}
 
 		// Logout the user and redirect to the oidc login flow to gather a fresh token
 		$this->userSession->logout();
-		$redirectUrl = $this->urlGenerator->getAbsoluteURL('/index.php/apps/user_oidc/login/' . $token->getProviderId())
+		$redirectUrl = $this->urlGenerator->getAbsoluteURL('/index.php/apps/user_oidc/login/' . $providerId)
 			. '?redirectUrl=' . urlencode($this->request->getRequestUri());
 		header('Location: ' . $redirectUrl);
 		exit();

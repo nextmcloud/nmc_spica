@@ -1,4 +1,5 @@
 <?php
+
 /*
  * @copyright Copyright (c) 2021 Julius Härtl <jus@bitgrid.net>
  *
@@ -25,12 +26,12 @@ namespace OCA\NmcSpica\Service;
 
 use OCA\NmcSpica\AppInfo\Application;
 use OCA\NmcSpica\ServiceException;
-use OCP\IConfig;
+use OCP\IAppConfig;
 use Psr\Log\LoggerInterface;
 
 class SpicaBaseService {
 
-	/** @var IConfig */
+	/** @var IAppConfig */
 	private $config;
 	/** @var LoggerInterface */
 	private $logger;
@@ -39,26 +40,26 @@ class SpicaBaseService {
 	/** @var string|null */
 	private $userId;
 
-	private $spicaBaseUrl;
-	private $spicaAppId;
-	private $spicaAppSecret;
+	private string $spicaBaseUrl = '';
+	private string $spicaAppId = '';
+	private string $spicaAppSecret = '';
 
-	public function __construct(IConfig $config, LoggerInterface $logger, TokenService $tokenService, ?string $userId) {
+	public function __construct(IAppConfig $config, LoggerInterface $logger, TokenService $tokenService, ?string $userId) {
 		$this->config = $config;
 		$this->logger = $logger;
 		$this->tokenService = $tokenService;
 		$this->userId = $userId;
-		if ($userId === null) {
+		if ($userId === null || $userId === '') {
 			return;
 		}
 
-		$this->spicaBaseUrl = $this->config->getAppValue(Application::APP_ID, Application::APP_CONFIG_SPICA_URL);
-		$this->spicaAppId = $this->config->getAppValue(Application::APP_ID, Application::APP_CONFIG_SPICA_APPID);
-		$this->spicaAppSecret = $this->config->getAppValue(Application::APP_ID, Application::APP_CONFIG_SPICA_APPSECRET);
+		$this->spicaBaseUrl = $this->config->getValueString(Application::APP_ID, Application::APP_CONFIG_SPICA_URL);
+		$this->spicaAppId = $this->config->getValueString(Application::APP_ID, Application::APP_CONFIG_SPICA_APPID);
+		$this->spicaAppSecret = $this->config->getValueString(Application::APP_ID, Application::APP_CONFIG_SPICA_APPSECRET);
 	}
 
 	public function checkSetup(): bool {
-		return $this->userId !== null && $this->spicaBaseUrl !== '' && $this->spicaAppId !== '' && $this->spicaAppSecret !== '';
+		return $this->userId !== null && $this->userId !== '' && $this->spicaBaseUrl !== '' && $this->spicaAppId !== '' && $this->spicaAppSecret !== '';
 	}
 
 	public function getSpicaBaseUrl(string $endpoint): string {
@@ -66,10 +67,10 @@ class SpicaBaseService {
 	}
 
 	protected function getSpicaOptions(): array {
-		$spicaDebugUserToken = $this->config->getAppValue(Application::APP_ID, 'spica-usertoken');
+		$spicaDebugUserToken = $this->config->getValueString(Application::APP_ID, 'spica-usertoken');
 
 		$oidcToken = $this->tokenService->getToken();
-		if (!$oidcToken && $spicaDebugUserToken === '') {
+		if ($oidcToken === null && $spicaDebugUserToken === '') {
 			$this->logger->debug('Attempt to fetch unread count but could not find SPICA token');
 			throw new ServiceException('Could not get spica request options');
 		}

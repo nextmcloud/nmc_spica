@@ -1,0 +1,75 @@
+name: Lint php
+
+on:
+  pull_request:
+
+  push:
+    branches:
+      - main
+      - master
+      - 'stable*'
+    tags:
+      - 'nmc*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-php-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  php-lint:
+    name: php-lint
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    strategy:
+      fail-fast: false
+      matrix:
+        php-versions: ['8.3', '8.4', '8.5']
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up PHP ${{ matrix.php-versions }}
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php-versions }}
+          extensions: simplexml
+          tools: composer:v2
+          coverage: none
+          ini-file: development
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Validate PHP syntax
+        run: composer run lint
+
+      - name: Validate app metadata XML
+        run: composer run lint:xml
+
+  summary:
+    name: php-lint-summary
+
+    permissions:
+      contents: none
+
+    runs-on: ubuntu-latest
+    needs: php-lint
+
+    if: always()
+
+    steps:
+      - name: Summary status
+        env:
+          RESULT: ${{ needs.php-lint.result }}
+        run: |
+          if [ "$RESULT" != "success" ]; then
+            echo "::error::PHP lint checks did not complete successfully: $RESULT"
+            exit 1
+          fi

@@ -8,3 +8,8 @@
 krankerl.toml
 screenshots
 .nextcloudignore
+/tests/
+/phpunit.xml.dist
+/psalm.xml
+/.php-cs-fixer.dist.php
+/.php-cs-fixer.cache

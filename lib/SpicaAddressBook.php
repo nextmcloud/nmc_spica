@@ -22,18 +22,19 @@ declare(strict_types=1);
  * License along with this library.  If not, see <http://www.gnu.org/licenses/>.
  *
  */
+
 namespace OCA\NmcSpica;
 
 use OCA\NmcSpica\AppInfo\Application;
 use OCA\NmcSpica\Service\SpicaContactsService;
 use OCP\IAddressBook;
+use OCP\IAppConfig;
 use OCP\ICache;
 use OCP\ICacheFactory;
-use OCP\IConfig;
 
 class SpicaAddressBook implements IAddressBook {
 
-	/** @var IConfig */
+	/** @var IAppConfig */
 	private $config;
 
 	/** @var ICache */
@@ -50,21 +51,25 @@ class SpicaAddressBook implements IAddressBook {
 	 *
 	 * @param SpicaContactsService $spicaContactsService
 	 */
-	public function __construct(IConfig $config, ICacheFactory $cacheFactory, SpicaContactsService $spicaContactsService, $userId) {
+	/** @psalm-api */
+	public function __construct(IAppConfig $config, ICacheFactory $cacheFactory, SpicaContactsService $spicaContactsService, ?string $userId) {
 		$this->spicaContactsService = $spicaContactsService;
 		$this->config = $config;
 		$this->cache = $cacheFactory->createDistributed(Application::APP_ID . '_contacts');
 		$this->userId = $userId;
 	}
 
+	#[\Override]
 	public function getKey(): string {
 		return 'spicaAddressBook'; // I don't think we can provide this
 	}
 
+	#[\Override]
 	public function getUri(): string {
 		return $this->spicaContactsService->getSpicaBaseUrl(''); // expose this or no?
 	}
 
+	#[\Override]
 	public function getDisplayName() {
 		return 'SPICA Address Book'; // translate this?
 	}
@@ -79,14 +84,15 @@ class SpicaAddressBook implements IAddressBook {
 	 *	]
 	 * @since 5.0.0
 	 */
-	public function search($pattern, $searchProperties, $options) {
+	#[\Override]
+	public function search($pattern, $searchProperties, $options): array {
 		// use all arguments combined with the user id as a cache key
 		$cacheKey = md5(json_encode([
 			$this->userId, $pattern, $searchProperties, $options
 		], JSON_THROW_ON_ERROR));
 		$hit = $this->cache->get($cacheKey);
 
-		if ($hit !== null) {
+		if (is_array($hit)) {
 			return $hit;
 		}
 		try {
@@ -96,23 +102,58 @@ class SpicaAddressBook implements IAddressBook {
 		}
 
 		$contacts = $result['contacts'] ?? null;
-		if (empty($contacts)) {
+
+		if (!is_array($contacts) || $contacts === []) {
 			return [];
 		}
-		// form the result set
-		$result = array_merge(...array_values(array_map(static function ($contact) {
-			$emails = $contact['emails'] ?? [];
-			$template = ['UID' => ($contact['first'] ?? '') . ' ' . ($contact['last'] ?? ''),'FN' => ($contact['first'] ?? '') . ' ' . ($contact['last'] ?? '') ];
-			if (empty($emails)) {
-				return [array_merge($template, ['EMAIL' => ''])];
+
+		$result = [];
+
+		foreach ($contacts as $contact) {
+			if (!is_array($contact)) {
+				continue;
 			}
-			return array_map(static function ($email) use ($template) {
-				return array_merge($template, ['EMAIL' => $email['email'], 'UID' => $email['email']]);
-			}, $emails);
-		}, $contacts)));
+
+			$first = $contact['first'] ?? '';
+			$last = $contact['last'] ?? '';
+
+			if (!is_string($first) || !is_string($last)) {
+				continue;
+			}
+
+			$name = $first . ' ' . $last;
+			$emails = $contact['emails'] ?? [];
+
+			if (!is_array($emails)) {
+				continue;
+			}
+
+			if ($emails === []) {
+				$result[] = [
+					'UID' => $name,
+					'FN' => $name,
+					'EMAIL' => '',
+				];
+				continue;
+			}
+
+			foreach ($emails as $email) {
+				if (!is_array($email)
+					|| !is_string($email['email'] ?? null)
+					|| $email['email'] === '') {
+					continue;
+				}
+
+				$result[] = [
+					'UID' => $email['email'],
+					'FN' => $name,
+					'EMAIL' => $email['email'],
+				];
+			}
+		}
 
 		$this->cache->set($cacheKey, $result,
-			(int)$this->config->getAppValue(Application::APP_ID, Application::APP_CONFIG_CACHE_TTL_CONTACTS, (string)Application::APP_CONFIG_CACHE_TTL_CONTACTS_DEFAULT)
+			(int)$this->config->getValueString(Application::APP_ID, Application::APP_CONFIG_CACHE_TTL_CONTACTS, (string)Application::APP_CONFIG_CACHE_TTL_CONTACTS_DEFAULT)
 		);
 
 		return $result;
@@ -121,28 +162,33 @@ class SpicaAddressBook implements IAddressBook {
 	/**
 	 * @throws ServiceException
 	 */
+	#[\Override]
 	public function createOrUpdate($properties) {
-		throw new ServiceException("Operation not available", 403);
+		throw new ServiceException('Operation not available', 403);
 	}
 
 	/**
 	 * @throws ServiceException
 	 */
+	#[\Override]
 	public function getPermissions() {
-		throw new ServiceException("Operation not available", 403);
+		throw new ServiceException('Operation not available', 403);
 	}
 
 	/**
 	 * @throws ServiceException
 	 */
+	#[\Override]
 	public function delete($id) {
-		throw new ServiceException("Operation not available", 403);
+		throw new ServiceException('Operation not available', 403);
 	}
 
+	#[\Override]
 	public function isShared(): bool {
 		return false;
 	}
 
+	#[\Override]
 	public function isSystemAddressBook(): bool {
 		return true;
 	}

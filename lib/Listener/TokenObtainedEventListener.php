@@ -1,4 +1,5 @@
 <?php
+
 /*
  * @copyright Copyright (c) 2021 Julius Härtl <jus@bitgrid.net>
  *
@@ -42,6 +43,7 @@ class TokenObtainedEventListener implements IEventListener {
 	private LoggerInterface $logger;
 	private ICrypto $crypto;
 
+	/** @psalm-api */
 	public function __construct(IClientService $clientService,
 		TokenService $tokenService,
 		SpicaMailService $mailService,
@@ -54,6 +56,7 @@ class TokenObtainedEventListener implements IEventListener {
 		$this->crypto = $crypto;
 	}
 
+	#[\Override]
 	public function handle(Event $event): void {
 		if (!$event instanceof TokenObtainedEvent) {
 			return;
@@ -66,7 +69,7 @@ class TokenObtainedEventListener implements IEventListener {
 
 			$refreshToken = $token['refresh_token'] ?? null;
 
-			if (!$refreshToken) {
+			if (!is_string($refreshToken) || $refreshToken === '') {
 				return;
 			}
 
@@ -84,9 +87,27 @@ class TokenObtainedEventListener implements IEventListener {
 				]
 			);
 
-			$tokenData = json_decode((string)$result->getBody(), true);
+			$responseBody = $result->getBody();
 
-			$this->tokenService->storeToken(array_merge($tokenData, ['provider_id' => $provider->getId()]));
+			if (!is_string($responseBody)) {
+				throw new \UnexpectedValueException('Invalid SPICA token response body');
+			}
+
+			$tokenData = json_decode(
+				$responseBody,
+				true,
+				512,
+				JSON_THROW_ON_ERROR
+			);
+
+			if (!is_array($tokenData)) {
+				throw new \UnexpectedValueException('Invalid SPICA token response');
+			}
+
+			$tokenData['provider_id'] = $provider->getId();
+			unset($tokenData['created_at']);
+
+			$this->tokenService->storeToken($tokenData);
 
 			$this->mailService->resetCache();
 			$this->mailService->fetchUnreadCounter();
@@ -97,7 +118,7 @@ class TokenObtainedEventListener implements IEventListener {
 			}
 
 			// Only log exceptions but do not block login
-			$this->logger->error('Failed to handle oidc token for spica initialization', ['exception' => $e]);
+			$this->logger->error('Failed to handle oidc token for spica initialization', ['exceptionType' => get_class($e)]);
 		}
 	}
 }

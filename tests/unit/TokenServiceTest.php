@@ -15,9 +15,9 @@ use OCA\UserOIDC\Db\ProviderMapper;
 use OCP\Http\Client\IClient;
 use OCP\Http\Client\IClientService;
 use OCP\Http\Client\IResponse;
+use OCP\IAppConfig;
 use OCP\ICache;
 use OCP\ICacheFactory;
-use OCP\IConfig;
 use OCP\IRequest;
 use OCP\ISession;
 use OCP\IURLGenerator;
@@ -70,7 +70,7 @@ class TokenServiceTest extends TestCase {
 			$this->createMock(IRequest::class),
 			$this->logger,
 			$cacheFactory,
-			$this->createMock(IConfig::class),
+			$this->createMock(IAppConfig::class),
 			$this->crypto,
 			$this->providerMapper,
 		);
@@ -171,7 +171,7 @@ class TokenServiceTest extends TestCase {
 		self::assertSame('new-access-token', $token->getAccessToken());
 		self::assertSame($expectedRefreshToken, $token->getRefreshToken());
 		self::assertSame(42, $token->getProviderId());
-		self::assertSame(3600, $token->getExpiresIn());
+		self::assertSame(3600, $token->jsonSerialize()['expires_in']);
 	}
 
 	public static function refreshResponseProvider(): array {
@@ -183,6 +183,22 @@ class TokenServiceTest extends TestCase {
 					'expires_in' => 3600,
 				],
 				'new-refresh-token',
+			],
+
+			'empty refresh token' => [
+				[
+					'access_token' => 'new-access-token',
+					'expires_in' => 3600,
+					'refresh_token' => '',
+				],
+				'old-refresh-token',
+			],
+			'numeric expiration' => [
+				[
+					'access_token' => 'new-access-token',
+					'expires_in' => '3600',
+				],
+				'old-refresh-token',
 			],
 			'no new refresh token' => [
 				[
@@ -265,7 +281,7 @@ class TokenServiceTest extends TestCase {
 	/**
 	 * @dataProvider invalidResponseProvider
 	 */
-	public function testInvalidTokenResponse(string $responseBody): void {
+	public function testInvalidTokenResponse(?string $responseBody): void {
 		$this->expectProvider();
 		$this->expectCachedDiscovery();
 		$this->expectDecryption();
@@ -286,6 +302,14 @@ class TokenServiceTest extends TestCase {
 			'missing access token' => ['{"expires_in":3600}'],
 			'empty access token' => ['{"access_token":"","expires_in":3600}'],
 			'missing expiration' => ['{"access_token":"new-token"}'],
+			'missing response body' => [null],
+			'invalid JSON structure' => ['null'],
+			'array access token' => ['{"access_token":[],"expires_in":3600}'],
+			'boolean expiration' => ['{"access_token":"new-token","expires_in":true}'],
+			'invalid expiration' => ['{"access_token":"new-token","expires_in":"invalid"}'],
+			'negative expiration' => ['{"access_token":"new-token","expires_in":-1}'],
+			'invalid refresh token' => ['{"access_token":"new-token","expires_in":3600,"refresh_token":[]}'],
+			'invalid ID token' => ['{"access_token":"new-token","expires_in":3600,"id_token":42}'],
 		];
 	}
 
@@ -299,5 +323,148 @@ class TokenServiceTest extends TestCase {
 		$token = $this->createToken();
 
 		self::assertSame($token, $this->service->refresh($token));
+	}
+
+	public function testValidDiscoveryIsCached(): void {
+		$discovery = [
+			'token_endpoint' => 'https://oidc.example.test/token',
+		];
+
+		$body = json_encode($discovery, JSON_THROW_ON_ERROR);
+
+		$this->cache->expects(self::once())
+			->method('get')
+			->with('discovery-42')
+			->willReturn(null);
+
+		$this->cache->expects(self::once())
+			->method('set')
+			->with('discovery-42', $body, 3600);
+
+		$response = $this->createMock(IResponse::class);
+		$response->method('getBody')->willReturn($body);
+
+		$this->client->expects(self::once())
+			->method('get')
+			->with('https://oidc.example.test/discovery')
+			->willReturn($response);
+
+		self::assertSame(
+			$discovery,
+			$this->service->obtainDiscovery($this->provider),
+		);
+	}
+
+	public function testMissingDiscoveryEndpoint(): void {
+		$this->provider->setDiscoveryEndpoint(null);
+
+		$this->cache->method('get')->willReturn(null);
+		$this->cache->expects(self::never())->method('set');
+		$this->client->expects(self::never())->method('get');
+
+		$this->expectException(\UnexpectedValueException::class);
+
+		$this->service->obtainDiscovery($this->provider);
+	}
+
+	/**
+	 * @dataProvider invalidDiscoveryProvider
+	 */
+	public function testInvalidDiscoveryIsNotCached(
+		?string $body,
+		string $exceptionClass,
+	): void {
+		$this->cache->method('get')->willReturn(null);
+		$this->cache->expects(self::never())->method('set');
+
+		$response = $this->createMock(IResponse::class);
+		$response->method('getBody')->willReturn($body);
+
+		$this->client->expects(self::once())
+			->method('get')
+			->willReturn($response);
+
+		$this->expectException($exceptionClass);
+
+		$this->service->obtainDiscovery($this->provider);
+	}
+
+	public static function invalidDiscoveryProvider(): array {
+		return [
+			'missing body' => [null, \UnexpectedValueException::class],
+			'invalid JSON' => ['not-json', \JsonException::class],
+			'invalid structure' => ['null', \UnexpectedValueException::class],
+			'missing token endpoint' => ['{}', \UnexpectedValueException::class],
+			'empty token endpoint' => [
+				'{"token_endpoint":""}',
+				\UnexpectedValueException::class,
+			],
+			'invalid token endpoint' => [
+				'{"token_endpoint":[]}',
+				\UnexpectedValueException::class,
+			],
+		];
+	}
+
+	/**
+	 * @dataProvider invalidSessionProvider
+	 */
+	public function testInvalidSessionTokenIsDiscarded(mixed $sessionData): void {
+		$this->session->expects(self::once())
+			->method('get')
+			->with('nmcuser-token')
+			->willReturn($sessionData);
+
+		$this->session->expects(self::once())
+			->method('remove')
+			->with('nmcuser-token');
+
+		$this->logger->expects(self::once())
+			->method('warning')
+			->with('Discarding invalid SPICA session token');
+
+		$this->providerMapper->expects(self::never())
+			->method('getProvider');
+
+		self::assertNull($this->service->getToken());
+	}
+
+	public static function invalidSessionProvider(): array {
+		return [
+			'invalid JSON' => ['not-json'],
+			'not a string' => [['invalid']],
+			'JSON null' => ['null'],
+			'missing access token' => ['{"expires_in":3600}'],
+			'invalid expiration' => [
+				'{"access_token":"test-token","expires_in":"invalid"}',
+			],
+			'invalid creation time' => [
+				'{"access_token":"test-token","expires_in":3600,"created_at":[]}',
+			],
+			'invalid provider ID' => [
+				'{"access_token":"test-token","expires_in":3600,"provider_id":[]}',
+			],
+			'invalid refresh token' => [
+				'{"access_token":"test-token","expires_in":3600,"refresh_token":true}',
+			],
+		];
+	}
+
+	public function testValidSessionTokenIsPreserved(): void {
+		$original = $this->createToken();
+
+		$this->session->method('get')
+			->willReturn(json_encode($original, JSON_THROW_ON_ERROR));
+
+		$this->session->expects(self::never())->method('remove');
+		$this->providerMapper->expects(self::never())->method('getProvider');
+
+		$token = $this->service->getToken();
+
+		self::assertNotNull($token);
+		self::assertSame(
+			$original->jsonSerialize(),
+			$token->jsonSerialize(),
+		);
 	}
 }

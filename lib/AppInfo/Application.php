@@ -1,4 +1,5 @@
 <?php
+
 /*
  * @copyright Copyright (c) 2021 Julius Härtl <jus@bitgrid.net>
  *
@@ -38,38 +39,41 @@ use OCP\AppFramework\Http\Events\BeforeTemplateRenderedEvent;
 use OCP\Contacts\IManager;
 
 class Application extends App implements IBootstrap {
-	public const APP_ID = 'nmc_spica';
+	public const string APP_ID = 'nmc_spica';
 
-	public const USER_CONFIG_KEY_UNREAD_COUNT = 'unread-count';
+	public const string USER_CONFIG_KEY_UNREAD_COUNT = 'unread-count';
 
-	public const APP_CONFIG_WEBMAIL_URL = 'webmail-url';
-	public const APP_CONFIG_SPICA_URL = 'spica-baseurl';
-	public const APP_CONFIG_SPICA_APPID = 'spica-appid';
-	public const APP_CONFIG_SPICA_APPSECRET = 'spica-appsecret';
+	public const string APP_CONFIG_WEBMAIL_URL = 'webmail-url';
+	public const string APP_CONFIG_SPICA_URL = 'spica-baseurl';
+	public const string APP_CONFIG_SPICA_APPID = 'spica-appid';
+	public const string APP_CONFIG_SPICA_APPSECRET = 'spica-appsecret';
 
-	public const APP_CONFIG_CACHE_TTL_MAIL = 'cache-ttl-mail';
-	public const APP_CONFIG_CACHE_TTL_MAIL_DEFAULT = 60;
-	public const APP_CONFIG_CACHE_TTL_CONTACTS = 'cache-ttl-contacts';
-	public const APP_CONFIG_CACHE_TTL_CONTACTS_DEFAULT = 600;
+	public const string APP_CONFIG_CACHE_TTL_MAIL = 'cache-ttl-mail';
+	public const int APP_CONFIG_CACHE_TTL_MAIL_DEFAULT = 60;
+	public const string APP_CONFIG_CACHE_TTL_CONTACTS = 'cache-ttl-contacts';
+	public const int APP_CONFIG_CACHE_TTL_CONTACTS_DEFAULT = 600;
 
+	/** @psalm-api */
 	public function __construct() {
 		parent::__construct(self::APP_ID, []);
 	}
 
+	#[\Override]
 	public function register(IRegistrationContext $context): void {
 		$context->registerEventListener(TokenObtainedEvent::class, TokenObtainedEventListener::class);
 		$context->registerEventListener(BeforeTemplateRenderedEvent::class, BeforeTemplateRenderedListener::class);
 	}
 
+	#[\Override]
 	public function boot(IBootContext $context): void {
 		$context->injectFn(function (
 			TokenService $tokenService,
 			IManager $contactsManager,
 			SpicaAddressBook $spicaAddressBook,
-			$userId
+			?string $userId,
 		) {
 
-			if (!$userId) {
+			if ($userId === null || $userId === '') {
 				return;
 			}
 

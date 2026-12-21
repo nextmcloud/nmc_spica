@@ -9,7 +9,6 @@ declare(strict_types=1);
 namespace OCA\NmcSpica\Tests\Unit;
 
 use OCA\NmcSpica\AppInfo\Application;
-use OCA\NmcSpica\Controller\PageController;
 use OCA\NmcSpica\Listener\BeforeTemplateRenderedListener;
 use OCA\NmcSpica\Listener\TokenObtainedEventListener;
 use OCA\NmcSpica\Model\Token;
@@ -32,7 +31,6 @@ class CompatibilityTest extends TestCase {
 	public static function classProvider(): array {
 		return [
 			[Application::class],
-			[PageController::class],
 			[BeforeTemplateRenderedListener::class],
 			[TokenObtainedEventListener::class],
 			[Token::class],
